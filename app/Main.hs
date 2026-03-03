@@ -56,37 +56,41 @@ getTerminalSizedContext offset f = do
   return $ f (r - offset, c `div` 2)
 
 getTitle :: Context -> String
-getTitle ctx = "Move with W/A/S/D, P to pause, Q to quit | step = " ++ show (step ctx) ++ " | " ++ (if isPaused ctx then "(paused)" else "(running)")
+getTitle ctx = "Move with W/A/S/D, P to pause, Q to quit, E to speed up, R to speed down | step = " ++ show (step ctx) ++ " | " ++ (if isPaused ctx then "(paused)" else "(running)")
 
 --------------------------
 -- Pure logic functions --
 --------------------------
 
-getNeighbors :: Matrix Bool -> Int -> Int -> Int
-getNeighbors grid row col = length $ filter (==True) neighbors
-  where
-
-    modFn :: Int -> Int -> Int
-    modFn m x = (x - 1) `mod` m + 1
-
-    m :: Int
-    m = M.nrows grid
-
-    n :: Int
-    n = M.ncols grid
-
-    neighbors = [ M.unsafeGet (modFn m (row + dr)) (modFn n (col + dc)) grid -- theoretically could have been done by a submatrix
-                | dr <- [-1..1], dc <- [-1..1], (dr, dc) /= (0, 0) ]
-
--- new state calculator to be used with M.mapPos ```m' = M.mapPos (updateCell m) m```
-updateCell :: Matrix Bool -> (Int, Int) -> Bool -> Bool
-updateCell m (row, col) oldState = stateFn oldState (getNeighbors m row col)
+-- if is not and cell under is off move under. if either bottom left or right is off move there. if not do nothing
+updateCell :: Matrix Bool -> (Int, Int) -> Matrix Bool
+updateCell m (row, col)
+    | not (M.unsafeGet row col m) = m
+    | row == M.nrows m            = m
+    | otherwise                   = move m (whereToMove m (row, col))
     where
-        stateFn :: Bool -> Int -> Bool
-        stateFn oldState' n = n == 3 || (oldState' && n == 2)
+        move :: Matrix Bool -> ((Int, Int), (Int,Int)) -> Matrix Bool
+        move m (prev, next)
+          | prev == next = m
+          | otherwise = M.setElem False prev $ M.setElem True next m
+
+        whereToMove :: Matrix Bool -> (Int, Int) -> ((Int, Int), (Int,Int))
+        whereToMove m (row, col)
+            | not bottom = ((row, col), (row + 1, col))
+            | not left = ((row, col), (row + 1, ((col - 1 - 1) `mod` (M.ncols m) + 1)))
+            | not right = ((row, col), (row + 1, ((col + 1 - 1) `mod` (M.ncols m) + 1)))
+            | otherwise = ((row, col), (row, col))
+          where
+            bottom = M.unsafeGet (row + 1) col m
+            left = M.unsafeGet (row + 1) ((col - 1 - 1) `mod` (M.ncols m) + 1) m
+            right = M.unsafeGet (row + 1) ((col + 1 - 1) `mod` (M.ncols m) + 1) m
 
 nextMatrixState :: Matrix Bool -> Matrix Bool
-nextMatrixState m = M.mapPos (updateCell m) m
+nextMatrixState m = go [(r,c) | r <- reverse [1..M.nrows m] , c <- reverse [1..M.ncols m]] m
+  where
+    go :: [(Int, Int)] -> Matrix Bool -> Matrix Bool
+    go [] m = m
+    go (x:xs) m = go xs (updateCell m x)
 
 ------------------
 -- IO functions --
@@ -172,6 +176,8 @@ action (Just c) = do
     'd' -> put ctx { ptrCol = min (M.ncols (grid ctx)) (ptrCol ctx + 1) }
     ' ' -> put ctx { grid = M.setElem (not (M.unsafeGet (ptrRow ctx) (ptrCol ctx) (grid ctx))) (ptrRow ctx, ptrCol ctx) (grid ctx) }
     'q' -> put ctx { isRunning = False }
+    'e' -> put ctx { timeoutDuration = (timeoutDuration ctx `div` 2) }
+    'r' -> put ctx { timeoutDuration = (timeoutDuration ctx * 2) }
     _   -> pure ()
 
 loop :: (MonadState Context m, MonadIO m) => m ()
